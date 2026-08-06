@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <link rel="icon" href="https://drive.google.com/uc?export=view&id=1PKPDe9de5yhG93xVR_diP-Tjz8-L18FH" type="image/x-icon">
+<link rel="apple-touch-icon" href="https://drive.google.com/uc?export=view&id=1PKPDe9de5yhG93xVR_diP-Tjz8-L18FH">
+<link rel="shortcut icon" href="https://drive.google.com/uc?export=view&id=1PKPDe9de5yhG93xVR_diP-Tjz8-L18FH">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <style>
+    /* 您提供的粉嫩系色號 */
+    .bg-level-E { background-color: #abe0cd !important; } /* 綠色 */
+    .bg-level-D { background-color: #fac69b !important; } /* 橘黃色 */
+    .bg-level-C { background-color: #f5de7d !important; } /* 黃色 */
+    .bg-level-B { background-color: #fad4e8 !important; } /* 粉色 */
+    .bg-level-A { background-color: #f7a6a6 !important; } /* 紅色 */
+    .bg-level-S { background-color: #95baf5 !important; } /* 藍色 */
+
+    .level-transition { transition: all 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+    
+    /* 載入動畫 */
+    .loader { border-top-color: #ffffff; animation: spin 1s linear infinite; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    
+    /* 按鈕點擊效果 */
+    .active-scale:active { transform: scale(0.95); }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen p-4 font-sans text-slate-800">
+
+  <div id="mainDash" class="rounded-3xl p-6 text-white shadow-lg mb-6 level-transition bg-slate-400">
+    <div class="flex justify-between items-start">
+      <div>
+        <p class="opacity-90 text-xs font-medium tracking-wider mb-1">CURRENT LEVEL <span id="rebirthBadge" class="ml-2 bg-white/30 px-2 py-0.5 rounded-full text-[10px] text-black font-bold hidden">
+  ★ 轉生 <span id="rebirthCount">0</span>
+</span>
+  </p>
+        <h1 class="text-5xl font-black italic tracking-tighter" id="currentLevel">--</h1>
+      </div>
+      <div class="text-right">
+        <p class="opacity-90 text-xs font-medium tracking-wider mb-1">AVAILABLE BALANCE</p>
+        <p class="text-3xl font-bold" id="balance">0</p>
+      </div>
+    </div>
+    <div class="mt-8">
+      <div class="flex justify-between text-xs mb-2 font-bold tracking-tight">
+        <span id="progressText">載入數據中...</span>
+        <span id="percentText">0%</span>
+      </div>
+      <div class="w-full bg-black/10 rounded-full h-2.5 overflow-hidden">
+        <div id="progBar" class="bg-white h-full rounded-full transition-all duration-1000 ease-out" style="width: 0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 gap-4 mb-8">
+    <button onclick="showSection('record')" class="bg-white p-5 rounded-3xl shadow-sm text-center active-scale transition-all border border-slate-100">
+      <div class="bg-indigo-50 w-12 h-12 rounded-2xl flex items-center justify-center mx-auto mb-3">
+        <i class="fas fa-fire text-indigo-500 text-xl"></i>
+      </div>
+      <p class="font-bold text-slate-700">執行任務</p>
+    </button>
+    <button onclick="showSection('store')" class="bg-white p-5 rounded-3xl shadow-sm text-center active-scale transition-all border border-slate-100">
+      <div class="bg-pink-50 w-12 h-12 rounded-2xl flex items-center justify-center mx-auto mb-3">
+        <i class="fas fa-star text-pink-500 text-xl"></i>
+      </div>
+      <p class="font-bold text-slate-700">獎勵兌換</p>
+    </button>
+  </div>
+
+  <div id="content" class="space-y-4 pb-10">
+    <div class="flex flex-col items-center justify-center p-10 space-y-4">
+      <div class="loader ease-linear rounded-full border-4 border-t-4 border-slate-200 h-10 w-10"></div>
+      <p class="text-slate-400 text-sm">正在同步進度...</p>
+    </div>
+  </div>
+
+  <script>
+// 定義音效物件
+const audioFiles = {
+  click: new Audio('https://actions.google.com/sounds/v1/actions/click_hazard.ogg'),
+  success: new Audio('https://actions.google.com/sounds/v1/weapons/firework_rocket_launch.ogg'),
+  redeem: new Audio('https://actions.google.com/sounds/v1/ambiences/morning_birds.ogg') // 換成清爽的聲音
+};
+
+// 播放函數
+function playSound(type) {
+  audioFiles[type].currentTime = 0; // 每次播放都從頭開始
+  audioFiles[type].play();
+}
+
+    window.onload = loadData;
+
+    function loadData() {
+  google.script.run.withSuccessHandler(data => {
+    document.getElementById('currentLevel').innerText = data.level;
+    document.getElementById('balance').innerText = Math.floor(data.balance).toLocaleString();
+    
+    // --- 顯示轉生勳章 ---
+    if(data.rebirth > 0) {
+      document.getElementById('rebirthBadge').classList.remove('hidden');
+      document.getElementById('rebirthCount').innerText = data.rebirth;
+    }
+
+    updateAppStyle(data.level);
+
+    // 修改進度條：改用「本輪分數」來計算進度
+    const MAX_SCORE = 10000;
+    let currentCycleScore = data.lifetimeScore % MAX_SCORE;
+    updateProgress(currentCycleScore); 
+    
+    window.allData = data;
+    document.getElementById('content').innerHTML = '<p class="text-center text-slate-300 text-xs mt-10 tracking-widest">LALA SOLO LEVELING SYSTEM ACTIVE</p>';
+  }).getDashboardData();
+}
+
+    function updateAppStyle(level) {
+      const dash = document.getElementById('mainDash');
+      const levels = ['E', 'D', 'C', 'B', 'A', 'S'];
+      // 清除舊等級 class
+      levels.forEach(l => dash.classList.remove(`bg-level-${l}`));
+      // 加入新等級 class
+      dash.classList.add(`bg-level-${level}`);
+    }
+
+    function updateProgress(score) {
+      let nextGoal = 1000;
+      if (score >= 8000) nextGoal = 10000;
+      else if (score >= 5000) nextGoal = 8000;
+      else if (score >= 3000) nextGoal = 5000;
+      else if (score >= 1000) nextGoal = 3000;
+
+      let percent = Math.min((score / nextGoal) * 100, 100);
+      document.getElementById('progBar').style.width = percent + '%';
+      document.getElementById('percentText').innerText = Math.floor(percent) + '%';
+      document.getElementById('progressText').innerText = `EXP: ${Math.floor(score)} / ${nextGoal}`;
+    }
+
+    // 1. 修改原本的 showSection 函數
+function showSection(type) {
+  if(!window.allData) return;
+  const container = document.getElementById('content');
+  let html = "";
+  
+  if(type === 'record') {
+    // --- 新增：提取所有不重複的類型 ---
+    const types = [...new Set(window.allData.rules.map(r => r[1]))]; // 取得 Rules 表格第二欄的所有類型
+    
+    html = '<div class="flex justify-between items-center mb-2 px-2"><h2 class="font-black text-slate-400 text-xs tracking-widest uppercase">Select Category</h2></div>';
+    html += '<div class="grid grid-cols-1 gap-3">';
+    
+    types.forEach(t => {
+      html += `
+        <button onclick="showSubCategory('${t}')" class="bg-white p-4 rounded-2xl flex justify-between items-center shadow-sm border border-slate-50 active-scale">
+          <span class="font-bold text-slate-700">${t}</span>
+          <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
+        </button>`;
+    });
+    html += '</div>';
+    
+  } else if(type === 'store') {
+    // 獎勵商店邏輯保持不變
+    html = '<div class="flex justify-between items-center mb-2 px-2"><h2 class="font-black text-slate-400 text-xs tracking-widest uppercase">Available Rewards</h2></div>';
+    window.allData.rewards.forEach(rw => {
+      html += `<div class="bg-white p-4 rounded-2xl flex justify-between items-center shadow-sm border border-slate-50">
+        <div><p class="font-bold text-slate-700">${rw[0]}</p></div>
+        <button onclick="redeemReward(event, '${rw[0]}', ${rw[1]})" class="bg-pink-500 text-white px-5 py-2 rounded-xl text-xs font-black active-scale">${rw[1]} PT</button>
+      </div>`;
+    });
+  }
+  container.innerHTML = html;
+}
+
+// 2. 新增：顯示特定分類下的項目
+function showSubCategory(categoryName) {
+  const container = document.getElementById('content');
+  const filteredRules = window.allData.rules.filter(r => r[1] === categoryName);
+  
+  let html = `
+    <div class="flex items-center mb-4 px-2">
+      <button onclick="showSection('record')" class="mr-2 text-slate-400"><i class="fas fa-arrow-left"></i></button>
+      <h2 class="font-black text-slate-400 text-xs tracking-widest uppercase">${categoryName} Missions</h2>
+    </div>`;
+
+  filteredRules.forEach(r => {
+    html += `
+      <div class="bg-white p-4 rounded-2xl flex justify-between items-center shadow-sm border border-slate-50 mb-3">
+        <div><p class="font-bold text-slate-700">${r[0]}</p><p class="text-[10px] text-slate-400 uppercase tracking-tighter">EARN POINTS</p></div>
+        <button onclick="addAct(event, '${r[0]}', ${r[2]})" class="bg-slate-900 text-white px-5 py-2 rounded-xl text-xs font-black active-scale">+${r[2]}</button>
+      </div>`;
+  });
+  
+  container.innerHTML = html;
+}
+
+    function addAct(event, name, pts) {
+  playSound('click'); // 點擊按鈕時播放
+  const btn = event.target;
+  btn.disabled = true;
+  btn.innerText = "UPDATING...";
+  
+  google.script.run.withSuccessHandler(msg => {
+    // 成功後可以再播一個成功的聲音（選配）
+    loadData();
+  }).addActivity(name, pts);
+}
+
+    function redeemReward(event, name, cost) {
+      const currentBalance = parseInt(document.getElementById('balance').innerText.replace(/,/g, ''));
+      if(currentBalance < cost) {
+        alert('餘額不足，請繼續完成任務！');
+        return;
+      }
+      if(!confirm(`確定兌換 【${name}】？`)) return;
+      
+      playSound('redeem');
+
+      const btn = event.target;
+      btn.disabled = true;
+      btn.innerText = "WAIT...";
+      
+      google.script.run.withSuccessHandler(msg => {
+        loadData();
+      }).redeem(name, cost);
+    }
+  </script>
+</body>
+</html>
