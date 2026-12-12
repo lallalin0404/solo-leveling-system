@@ -1,0 +1,27 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(require('path').join(__dirname,'../index.html'),'utf8');
+const code=html.slice(html.indexOf('// Goal calendar uses'),html.indexOf('\nfunction renderRewards'));
+class Node{constructor(tag,text,cls){this.tag=tag;this.textContent=text;this.className=cls||'';this.children=[];this.attrs={}}append(...children){this.children.push(...children)}replaceChildren(...children){this.children=children}setAttribute(k,v){this.attrs[k]=v}}
+const nodes={},opened=[];
+const goals=[{id:'leaf',title:'英文',start:'2026-11-20',end:'2026-11-30',dailyMinutes:60,upgradeCategory:'學習',revision:4},{id:'sky',title:'作品集',start:'2026-11-22',end:'2026-12-02',dailyMinutes:90},{id:'old',title:'已結束',start:'2026-10-30',end:'2026-11-02',dailyMinutes:30},{id:'future',title:'未來',start:'2026-12-15',end:'2026-12-20',dailyMinutes:30}];
+const state={today:'2026-11-26',day:{date:'2026-11-26'},goals,upgradeRules:[{id:'read',name:'看書'}]};
+const original=JSON.stringify(state);
+const ctx=vm.createContext({Date,Set,state,busy:false,completionFailed:false,today:()=>state.today,$:id=>nodes[id]??=new Node('div'),el:(...args)=>new Node(...args),document:{createTextNode:text=>new Node('text',text)},openGoal:g=>opened.push(g)});
+vm.runInContext(code,ctx);
+vm.runInContext('renderGoals()',ctx);
+const grid=()=>nodes['goals-list'].children.find(n=>n.className==='goal-calendar');
+let cells=grid().children.slice(7);assert.equal(cells.length,35);assert.equal(cells[0].children[0].textContent,'1');
+assert.equal(cells[19].children.some(n=>n.textContent==='英文'),true);assert.equal(cells[29].children.some(n=>n.textContent==='英文'),true);assert.equal(cells[30].children.some(n=>n.textContent==='英文'),false);
+assert.equal(cells[31].children.some(n=>n.textContent==='作品集'),true);assert.equal(cells[32].children.some(n=>n.textContent==='作品集'),false);
+assert.equal(cells[25].className.includes('today'),true);assert.equal(cells[25].children.some(n=>n.textContent==='已結束'),false);
+assert.equal(nodes['past-goals-summary'].textContent,'過去的目標（1）');assert.equal(nodes['past-goals-list'].children.length,1);
+assert.equal(nodes['past-goals-list'].children[0].className.includes('archive-goal'),true);
+assert.equal(nodes['past-goals-list'].children[0].children[0].children[0].children[0].textContent,'已結束');
+const goalButton=cells[25].children.find(n=>n.textContent==='英文');assert.match(goalButton.title,/任務分類 學習/);goalButton.onclick();assert.equal(opened[0],goals[0]);assert.equal(opened[0].revision,4);
+const tone=vm.runInContext("goalTone('leaf')",ctx);state.goals.reverse();assert.equal(vm.runInContext("goalTone('leaf')",ctx),tone);
+vm.runInContext('shiftGoalMonth(1)',ctx);assert.equal(vm.runInContext('calendarMonth',ctx),'2026-12');assert.equal(grid().children.some(n=>n.children.some(c=>c.textContent==='未來')),true);
+vm.runInContext("calendarMonth='2026-12';shiftGoalMonth(1)",ctx);assert.equal(vm.runInContext('calendarMonth',ctx),'2027-01');
+vm.runInContext("calendarMonth='2024-02';renderGoals()",ctx);assert.equal(grid().children.slice(7).filter(n=>!n.className.includes('outside')).length,29);
+vm.runInContext("busy=true;renderGoals();shiftGoalMonth(1)",ctx);assert.equal(vm.runInContext('calendarMonth',ctx),'2024-02');assert.equal(nodes['goals-list'].children[0].children[0].disabled,true);
+state.goals.reverse();assert.equal(JSON.stringify(state),original);
+console.log('PASS: redesigned calendar date boundaries, cross-month/year, leap day, archive, original goal edit, stable goal tones, busy state; no data writes');

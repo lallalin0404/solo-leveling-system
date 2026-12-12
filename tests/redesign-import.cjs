@@ -1,0 +1,23 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(require('path').join(__dirname,'../index.html'),'utf8');
+const handlers=html.slice(html.indexOf('// Keep feedback inside the import dialog'),html.indexOf('\n\nfunction catalogMessage'));
+const busyCode=html.match(/^function setBusy\(value\).*$/m)[0];
+class Node{constructor(){this.value='';this.textContent='';this.hidden=false;this.disabled=false;this.type='button';this.children=[];this.open=false;this.attrs={}}replaceChildren(...n){this.children=n}setAttribute(k,v){this.attrs[k]=v}showModal(){this.open=true}close(){this.open=false}focus(){}}
+const nodes={},draft=new Map(),timers=new Map(),calls=[];let timerId=0,mode='ok',saved=0,saveSuccess=true;
+const text=JSON.stringify({date:'2026-11-26',revision:1,tasks:[{title:'閱讀',start:'14:00',duration:60,done:false}]});
+const ctx=vm.createContext({busy:false,completionFailed:false,completionRunning:false,importPreview:null,state:{day:{date:'2026-11-26'}},$:(id)=>nodes[id]??=new Node(),document:{querySelectorAll:()=>Object.values(nodes)},sessionStorage:{getItem:k=>draft.get(k),setItem:(k,v)=>draft.set(k,v),removeItem:k=>draft.delete(k)},setTimeout:fn=>{const id=++timerId;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id),rpc:async(op,p)=>{calls.push({op,p});if(mode==='error')throw Error('時間表已更新，請重新複製最新進度給 GPT');if(mode==='timeout')return new Promise(()=>{});return {completedCount:0,edits:[{task:{title:'閱讀'}}],warnings:[],conflicts:mode==='conflict'?['閱讀 / 運動']:[]}},renderImportPreview:preview=>{nodes['import-result'].textContent='任務：'+preview.edits[0].task.title},action:async(op,p)=>{saved++;calls.push({op,p});return saveSuccess?{}:null}});
+vm.runInContext(busyCode+'\n'+handlers,ctx);
+(async()=>{
+ vm.runInContext('openImportDialog()',ctx);assert.equal(nodes['import-dialog'].open,true);
+ await vm.runInContext('previewPlannerImport()',ctx);assert.match(nodes['import-message'].textContent,/先貼上/);assert.equal(calls.length,0);assert.equal(nodes['save-import'].disabled,true);
+ nodes['import-text'].value='{bad';await vm.runInContext('previewPlannerImport()',ctx);assert.match(nodes['import-message'].textContent,/JSON/);assert.equal(nodes['import-text'].value,'{bad');assert.equal(calls.length,0);
+ nodes['import-text'].value=text;mode='error';await vm.runInContext('previewPlannerImport()',ctx);assert.match(nodes['import-message'].textContent,/時間表已更新/);assert.equal(nodes['import-message'].attrs.role,'alert');assert.equal(nodes['import-message'].hidden,false);assert.equal(nodes['save-import'].disabled,true);assert.equal(ctx.busy,false);assert.equal(nodes['import-text'].value,text);
+ mode='ok';nodes['import-text'].value='```json\n'+text+'\n```';await vm.runInContext('previewPlannerImport()',ctx);assert.equal(nodes['save-import'].disabled,false);assert.match(nodes['import-message'].textContent,/預覽完成/);assert.match(nodes['import-result'].textContent,/閱讀/);assert.equal(nodes['preview-import'].textContent,'預覽');assert.equal(timers.size,0);
+ nodes['import-text'].value=text;await vm.runInContext('savePlannerImport()',ctx);assert.equal(saved,0);assert.equal(nodes['save-import'].disabled,true);assert.match(nodes['import-message'].textContent,/先預覽/);
+ mode='conflict';await vm.runInContext('previewPlannerImport()',ctx);assert.equal(nodes['save-import'].disabled,true);assert.match(nodes['import-message'].textContent,/重疊/);
+ mode='timeout';const pending=vm.runInContext('previewPlannerImport()',ctx);assert.equal(ctx.busy,true);assert.match(nodes['import-message'].textContent,/請稍候/);assert.equal(nodes['preview-import'].textContent,'正在預覽…');[...timers.values()][0]();await pending;assert.match(nodes['import-message'].textContent,/逾時/);assert.equal(ctx.busy,false);assert.equal(nodes['import-text'].value,text);assert.equal(timers.size,0);
+ mode='ok';await vm.runInContext('previewPlannerImport()',ctx);saveSuccess=false;ctx.$('status').textContent='版本已更新';await vm.runInContext('savePlannerImport()',ctx);assert.equal(nodes['import-dialog'].open,true);assert.match(nodes['import-message'].textContent,/版本已更新/);assert.equal(nodes['import-text'].value,text);
+ saveSuccess=true;await vm.runInContext('savePlannerImport()',ctx);assert.equal(nodes['import-dialog'].open,false);assert.equal(nodes['import-text'].value,'');assert.equal(draft.size,0);
+ draft.set('lalla-plan-import-draft-v1',text);vm.runInContext('openImportDialog()',ctx);assert.equal(nodes['import-text'].value,text);
+ console.log('PASS: inline preview progress/errors, invalid JSON, server revision error, actual busy-state button enabling, conflicts, timeout, unchanged-input save guard, save failure and draft restore');
+})().catch(e=>{console.error(e);process.exitCode=1});

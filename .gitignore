@@ -1,2 +1,11 @@
 ## 含有個人 Google Sheets ID 的程式碼
 Code.gs
+.env
+.env.*
+.clasp.json
+Code.gs
+dist/
+MigrationData.gs
+*.csv
+analysis/
+previews/

@@ -1,130 +1,178 @@
-// 1. 設定試算表 ID (已填入您提供的 ID)
-const SPREADSHEET_ID = "insert googlesheet ID";
+const SPREADSHEET_ID = "INSERT_YOUR_GOOGLE_SHEET_ID_HERE";
 
-// 輔助函式：取得試算表物件
-function getAppSheet() {
-  return SpreadsheetApp.openById(SPREADSHEET_ID);
-}
-
-// 2. 啟動網頁介面
 function doGet() {
-  // 我們跳過後端設定 Favicon，直接由前端 HTML 處理
-  var html = HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('XX獨自升級')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
-  return html;
+  return HtmlService.createTemplateFromFile('Index')
+    .evaluate()
+    .setTitle('我的時間小助理')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-// 3. 取得儀表板數據
-function getDashboardData() {
-  const ss = getAppSheet();
-  const configSheet = ss.getSheetByName('Config');
-  const config = configSheet.getRange("A2:C2").getValues()[0];
-  
-  const rules = ss.getSheetByName('Rules').getDataRange().getValues().slice(1);
-  const rewards = ss.getSheetByName('Rewards').getDataRange().getValues().slice(1);
-  
-  return {
-    lifetimeScore: config[0] || 0,
-    balance: config[1] || 0,
-    level: config[2] || "E",
-    rules: rules,
-    rewards: rewards
-  };
-}
+function getData() {
+  try {
+    const ss = ownerSpreadsheet_();
+    const taskSheet = ss.getSheetByName("Tasks");
+    const goalSheet = ss.getSheetByName("Goals");
+    const taskRows = taskSheet.getDataRange().getDisplayValues();
+    const goalRows = goalSheet.getDataRange().getValues();
 
-// 4. 紀錄活動並更新分數
-function addActivity(activityName, points) {
-  const ss = getAppSheet();
-  const sheet = ss.getSheetByName('Activities');
-  
-  // 新增紀錄 (日期, 活動名稱, 來源, 得分)
-  sheet.appendRow([new Date(), activityName, "App輸入", points]);
-  
-  // 觸發重新計算
-  updateScores();
-  return "紀錄成功！";
-}
+    const now = new Date();
+    const todayStr = Utilities.formatDate(now, "GMT+8", "yyyy/M/d");
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowStr = Utilities.formatDate(tomorrow, "GMT+8", "yyyy/M/d");
 
-// 5. 兌換獎勵
-function redeem(rewardName, cost) {
-  const ss = getAppSheet();
-  const sheet = ss.getSheetByName('Rewards');
-  const data = sheet.getDataRange().getValues();
-  
-  // 尋找對應的獎勵並增加已兌換次數
-  for (let i = 1; i < data.length; i++) {
-    if (data[i][0] === rewardName) {
-      const currentCount = Number(data[i][2]) || 0;
-      sheet.getRange(i + 1, 3).setValue(currentCount + 1);
-      break;
+    let todayTasks = { rowIdx: -1, morning: "無", afternoon: "無", evening: "無", isDone: [false, false, false] };
+    let tomorrowPreview = { morning: "", afternoon: "", evening: "" };
+
+    if (taskRows.length > 1) {
+      for (let i = 1; i < taskRows.length; i++) {
+        if (taskRows[i][0] === todayStr) {
+          let doneStatus = [false, false, false];
+          let rawF = taskRows[i][5];
+          if (rawF) {
+            try {
+              if (rawF.indexOf('[') !== -1) {
+                doneStatus = JSON.parse(rawF);
+              } else {
+                doneStatus = rawF.split(',').map(v => v.trim() === 'true');
+              }
+            } catch (err) {
+              doneStatus = [false, false, false];
+            }
+          }
+          todayTasks = {
+            rowIdx: i + 1,
+            morning: taskRows[i][1],
+            afternoon: taskRows[i][2],
+            evening: taskRows[i][3],
+            isDone: doneStatus
+          };
+        }
+        if (taskRows[i][0] === tomorrowStr) {
+          tomorrowPreview = { morning: taskRows[i][1], afternoon: taskRows[i][2], evening: taskRows[i][3] };
+        }
+      }
     }
+
+    let currentGoal = { range: "尚未設定", text: "點擊目標分頁設定" };
+    for (let j = goalRows.length - 1; j >= 1; j--) {
+      if (!goalRows[j][0]) continue;
+      let start = new Date(goalRows[j][0]), end = new Date(goalRows[j][1]);
+      if (now >= start && now <= end) {
+        currentGoal = {
+          range: (start.getMonth() + 1) + "/" + start.getDate() + " - " + (end.getMonth() + 1) + "/" + end.getDate(),
+          text: goalRows[j][2]
+        };
+        break;
+      }
+    }
+
+    return {
+      todayTasks,
+      tomorrowPreview,
+      currentGoal,
+      todayStr,
+      historyTasks: taskRows.slice(1),
+      historyGoals: goalSheet.getDataRange().getDisplayValues().slice(1)
+    };
+  } catch (e) {
+    return { error: e.toString() };
   }
-  
-  // 觸發重新計算
-  updateScores();
-  return "兌換成功，好好享受！";
 }
 
-function updateScores() {
-  const ss = getAppSheet();
-  
-  // 1. 計算總累積得分 (Lifetime Score) - 永遠不變
-  const actData = ss.getSheetByName('Activities').getDataRange().getValues().slice(1);
-  let lifetimeScore = 0;
-  actData.forEach(row => { if(row[3]) lifetimeScore += Number(row[3]) });
-  
-  // 2. 計算總消耗得分
-  const rewardData = ss.getSheetByName('Rewards').getDataRange().getValues().slice(1);
-  let spentScore = 0;
-  rewardData.forEach(row => { if(row[1] && row[2]) spentScore += (Number(row[1]) * Number(row[2])) });
-  
-  // 3. 計算當前可用餘額 (依然是用總分減去消耗)
-  let balance = lifetimeScore - spentScore;
-  
-  // --- 轉生邏輯核心 ---
-  const MAX_SCORE = 10000; // S級滿分門檻
-  let rebirthCount = Math.floor(lifetimeScore / MAX_SCORE); // 計算轉生了幾次
-  let currentCycleScore = lifetimeScore % MAX_SCORE; // 計算本輪轉生後的分數 (餘數)
-
-  // 4. 等級邏輯 (改用本輪分數計算)
-  let level = "E";
-  if (currentCycleScore >= 8000) level = "A";
-  else if (currentCycleScore >= 5000) level = "B";
-  else if (currentCycleScore >= 3000) level = "C";
-  else if (currentCycleScore >= 1000) level = "D";
-  // 註：如果剛好是 10000 的倍數，會顯示 E 但轉生次數會增加
-  
-  // 5. 將結果存回 Config (A2:D2)
-  ss.getSheetByName('Config').getRange("A2:D2").setValues([[lifetimeScore, balance, level, rebirthCount]]);
+function toggleTaskDone(row, slotIdx, statusArr) {
+  try {
+    const rowNum = parseInt(row);
+    if (isNaN(rowNum) || rowNum <= 0) return "列號錯誤";
+    const ss = ownerSpreadsheet_();
+    const sheet = ss.getSheetByName("Tasks");
+    const val = JSON.stringify(statusArr);
+    sheet.getRange(rowNum, 6).setValue(val);
+    SpreadsheetApp.flush();
+    return "已同步至F欄";
+  } catch (e) {
+    return "後端錯誤：" + e.toString();
+  }
 }
 
-function getDashboardData() {
-  const ss = getAppSheet();
-  const config = ss.getSheetByName('Config').getRange("A2:D2").getValues()[0];
-  const rules = ss.getSheetByName('Rules').getDataRange().getValues().slice(1);
-  
-  // --- 排序獎勵邏輯 ---
-  // 1. 取得原始獎勵清單
-  let rewards = ss.getSheetByName('Rewards').getDataRange().getValues().slice(1);
-  
-  // 2. 進行排序：依照第二欄 (索引為 1 的分數欄位) 從小到大排列
-  rewards.sort((a, b) => {
-    return Number(a[1]) - Number(b[1]);
-  });
-  
-  return {
-    lifetimeScore: Number(config[0]) || 0,
-    balance: Number(config[1]) || 0,
-    level: config[2] || "E",
-    rebirth: config[3] || 0,
-    rules: rules,
-    rewards: rewards // 這裡傳回的就是排序過後的清單了
-  };
+function saveTomorrowPlan(p) {
+  const ss = ownerSpreadsheet_();
+  const sheet = ss.getSheetByName("Tasks");
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const tomorrowStr = Utilities.formatDate(tomorrow, "GMT+8", "yyyy/M/d");
+
+  const rows = sheet.getDataRange().getDisplayValues();
+  let foundIdx = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i][0] === tomorrowStr) { foundIdx = i + 1; break; }
+  }
+
+  if (foundIdx !== -1) {
+    if (p.m) sheet.getRange(foundIdx, 2).setValue(p.m);
+    if (p.a) sheet.getRange(foundIdx, 3).setValue(p.a);
+    if (p.e) sheet.getRange(foundIdx, 4).setValue(p.e);
+    sheet.getRange(foundIdx, 5).setValue(new Date());
+    return "已更新明天的預約任務，交接成功！";
+  } else {
+    sheet.appendRow([tomorrowStr, p.m, p.a, p.e, new Date(), "[false,false,false]", false, ""]);
+    return "交接成功！明天也要加油！";
+  }
 }
 
-// 當試算表內容被手動更動時（例如刪除紀錄），自動更新分數
-function onEdit(e) {
-  updateScores();
+function relocateTask(p) {
+  const ss = ownerSpreadsheet_();
+  const sheet = ss.getSheetByName("Tasks");
+
+  let cleanTask = p.task.replace(/^(早|午|晚|早上|下午|晚上|早：|午：|晚：)/, "").trim();
+
+  // 1. 原地標記：使用 p.originSlot
+  if (p.currentRowIdx && p.currentRowIdx !== -1) {
+    let originCol = p.originSlot === "morning" ? 2 : p.originSlot === "afternoon" ? 3 : 4;
+    let leaveText = "🌿 已請假 (" + (p.reason || "休息") + ")";
+    sheet.getRange(p.currentRowIdx, originCol).setValue(leaveText);
+  }
+
+  // 2. 尋找目標日期
+  let targetDate = Utilities.formatDate(new Date(p.date.replace(/-/g, '/')), "GMT+8", "yyyy/M/d");
+  let rows = sheet.getDataRange().getDisplayValues();
+  let foundRow = -1;
+
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i][0] === targetDate) { foundRow = i + 1; break; }
+  }
+
+  // 3. 目標寫入：使用 p.slot (選單選的目標時段)
+  let targetCol = p.slot === "morning" ? 2 : p.slot === "afternoon" ? 3 : 4;
+
+  if (foundRow !== -1) {
+    let oldVal = sheet.getRange(foundRow, targetCol).getValue();
+    if (oldVal && oldVal !== "無" && oldVal !== "無計畫") {
+      sheet.getRange(foundRow, targetCol).setValue(oldVal + " & " + cleanTask);
+    } else {
+      sheet.getRange(foundRow, targetCol).setValue(cleanTask);
+    }
+  } else {
+    sheet.appendRow([targetDate, "", "", "", "", "[false,false,false]", false, ""]);
+    let newFoundRow = sheet.getLastRow();
+    sheet.getRange(newFoundRow, targetCol).setValue(cleanTask);
+  }
+
+  return "任務已從 " + p.originSlot + " 搬移至 " + p.date + " 的 " + p.slot;
+}
+
+function saveNewGoal(s, e, g) {
+  try {
+    const ss = ownerSpreadsheet_();
+    const sheet = ss.getSheetByName("Goals");
+
+    const startDate = Utilities.formatDate(new Date(s), "GMT+8", "yyyy/M/d");
+    const endDate = Utilities.formatDate(new Date(e), "GMT+8", "yyyy/M/d");
+
+    sheet.appendRow([startDate, endDate, g]);
+
+    return "目標儲存成功！";
+  } catch (err) {
+    return "目標儲存失敗：" + err.toString();
+  }
 }
